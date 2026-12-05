@@ -192,6 +192,21 @@ group('Утиліти: час, URL, DN, ліміти, Markdown', function () {
     check(str_contains($html, '<strong>x</strong>'), 'Markdown: жирний текст');
 });
 
+group('Колір дашборду: перевірка значення', function () {
+    $D = \App\Models\DashboardTheme::class;
+    same('#0d6efd', $D::normalize(' #0D6EFD '), 'hex нормалізується (пробіли, регістр)');
+    same(null, $D::normalize('red'), 'назва кольору відхиляється');
+    same(null, $D::normalize('#12345'), 'короткий hex відхиляється');
+    same(null, $D::normalize('#ffffff"><script>'), 'розмітка в значенні відхиляється');
+    same(null, $D::normalize(''), 'порожнє значення — стандартний вигляд');
+    check(isset($D::PRESETS['#198754']) && $D::normalize(array_key_first($D::PRESETS)) !== null, 'усі готові кольори коректні');
+    foreach (array_keys($D::PRESETS) as $hex) {
+        if ($D::normalize($hex) !== $hex) {
+            check(false, 'готовий колір некоректний: ' . $hex);
+        }
+    }
+});
+
 group('Архіви: перевірка вмісту zip / gz / tar.gz', function () {
     $dir = sys_get_temp_dir() . '/selftest-arc-' . bin2hex(random_bytes(3));
     mkdir($dir);
@@ -483,6 +498,42 @@ if (!$withDb) {
             $T::reset();
         });
 
+        group('БД: право закриття задач проєкту й створених задач', function () use ($db, $tag, $manager, $head, $op, $stranger, $adminId, &$made) {
+            $T = \App\Models\Task::class;
+            $pid = mk_project($db, $tag . ' закриття', $manager, $made);
+            // Задача, створена одним і призначена іншому; у проєкті немає відповідального → закриває автор.
+            $tid = mk_task($db, $pid, $tag . ' створена', 'опис', $op, $stranger, $made);
+            $task = $T::find($tid);
+            same(['id' => $op, 'ids' => [$op], 'kind' => 'author'], $T::closerInfo($task), 'закриває автор задачі');
+            check(!$T::canSetClosed($task, $stranger, 'requester'), 'виконавець не закриває');
+            check($T::canSetClosed($task, $op, 'support_operator'), 'автор закриває');
+            check($T::canSetClosed($task, $adminId, 'admin'), 'адмін закриває завжди');
+            check($T::managerialStatusProblem($tid, 5, $stranger, 'requester') !== null, 'виконавець: «Закрита» відхиляється');
+            same(null, $T::managerialStatusProblem($tid, 4, $stranger, 'requester'), 'виконавець ставить «Вирішена»');
+            same(null, $T::managerialStatusProblem($tid, 5, $op, 'support_operator'), 'автор ставить «Закрита»');
+            // У проєкту є відповідальний → закриває він (автор уже ні).
+            $db->prepare('UPDATE projects SET responsible_user_id = ? WHERE id = ?')->execute([$head, $pid]);
+            $task = $T::find($tid);
+            same(['id' => $head, 'ids' => [$head], 'kind' => 'project'], $T::closerInfo($task), 'закриває відповідальний за проєкт');
+            check($T::canSetClosed($task, $head, 'dept_head') && !$T::canSetClosed($task, $op, 'support_operator') && !$T::canSetClosed($task, $stranger, 'requester'), 'лише відповідальний (не автор і не виконавець)');
+            check($T::managerialStatusProblem($tid, 5, $op, 'support_operator') !== null, 'автор не закриває задачу проєкту з відповідальним');
+            // Без виконавця або з виконавцем = автор — обмежень немає.
+            $t2 = mk_task($db, $pid, $tag . ' сама собі', 'опис', $op, $op, $made);
+            same(['id' => $head, 'ids' => [$head], 'kind' => 'project'], $T::closerInfo($T::find($t2)), 'у проєкті з відповідальним закриває він і для задачі «самому собі»');
+            $db->prepare('UPDATE projects SET responsible_user_id = NULL WHERE id = ?')->execute([$pid]);
+            same(null, $T::closerInfo($T::find($t2)), 'без відповідального й виконавець = автор — без обмежень');
+            $db->prepare('UPDATE tasks SET assignee_id = NULL WHERE id = ?')->execute([$tid]);
+            same(null, $T::closerInfo($T::find($tid)), 'без виконавця — без обмежень');
+            // Сортування й відтінки проєктів.
+            $rows = [['id'=>1,'title'=>'б','assignee_name'=>null,'priority'=>'low','due_date'=>null],['id'=>2,'title'=>'а','assignee_name'=>'Я','priority'=>'high','due_date'=>'2026-01-01']];
+            same([2,1], array_column($T::sortBy($rows, 'title', 'asc'), 'id'), 'сортування за назвою');
+            same([2,1], array_column($T::sortBy($rows, 'due', 'desc'), 'id'), 'порожній термін завжди в кінці');
+            same([2,1], array_column($T::sortBy($rows, 'assignee', 'asc'), 'id'), 'порожній виконавець завжди в кінці');
+            $bad = 0; for ($i = 0; $i < 400; $i++) { $h = \App\Core\View::projectHue($i); if (($h >= 225 && $h < 330) || $h >= 330 || ($h < 10)) $bad++; }
+            same(0, $bad, 'відтінки проєктів без фіолетового');
+            check(!in_array('#6f42c1', array_keys(\App\Models\DashboardTheme::PRESETS), true) && !in_array('#d63384', array_keys(\App\Models\DashboardTheme::PRESETS), true), 'фіолетового й рожевого пресетів немає');
+        });
+
         group('БД: запити на зміни (Change)', function () use ($db, $manager, $head, $op, $stranger, $adminId, &$made) {
             $M = \App\Models\ChangeRequest::class;
             check($M::ready(), 'таблиці Change існують (міграція 069)');
@@ -520,6 +571,39 @@ if (!$withDb) {
             $M::submit($r, [$manager, $head]);
             same('rejected', $M::decide($r, $manager, false, 'ні'), 'будь-яка відмова відхиляє запит');
             check($M::canEdit($M::find($r), $op, 'support_operator'), 'відхилений можна виправити й надіслати знову');
+            // Прив'язка до задачі/проєкту, закриття, видалення (міграція 072).
+            $lp = mk_project($db, 'Change-link ' . uniqid(), $adminId, $made);
+            $lt = mk_task($db, $lp, 'Задача для зміни', 'опис', $adminId, $op, $made);
+            [$pj, $tk, $er] = $M::resolveLinks((string) $lt, '', $adminId, 'admin');
+            same([$lp, $lt, null], [$pj, $tk, $er], 'задача визначає проєкт');
+            [, , $er] = $M::resolveLinks('99999999', '', $adminId, 'admin');
+            check($er !== null, 'неіснуюча задача відхиляється');
+            [$pj, $tk, $er] = $M::resolveLinks('', (string) $lp, $adminId, 'admin');
+            same([$lp, null, null], [$pj, $tk, $er], 'лише проєкт');
+            [, , $er] = $M::resolveLinks('', (string) $lp, $stranger, 'requester');
+            check($er !== null, 'чужий проєкт недоступний для прив’язки');
+            $lk = $M::save(null, $d + ['project_id' => $lp, 'task_id' => $lt], $op);
+            $made['changes'][] = $lk;
+            $c = $M::find($lk);
+            same([$lp, $lt], [(int) $c['project_id'], (int) $c['task_id']], 'зміна зберігає прив’язку');
+            check(count($M::search($adminId, 'admin', ['task' => $lt])['rows']) === 1, 'фільтр за задачею');
+            check(count($M::search($adminId, 'admin', ['project' => $lp])['rows']) === 1, 'фільтр за проєктом');
+            $M::setLinks($lk, null, null);
+            check($M::find($lk)['task_id'] === null, 'прив’язку можна прибрати');
+            check(!$M::canClose($M::find($lk), $op, 'support_operator'), 'чернетку закрити не можна');
+            $db->prepare("UPDATE change_requests SET status = 'implemented' WHERE id = ?")->execute([$lk]);
+            $c = $M::find($lk);
+            check($M::canClose($c, $op, 'support_operator') && !$M::canClose($c, $stranger, 'requester'), 'закрити виконану може автор, чужий — ні');
+            check($M::transition($lk, 'closed') && $M::find($lk)['status'] === 'closed' && $M::find($lk)['closed_at'] !== null, 'перехід у «Закрито»');
+            check(!$M::transition($lk, 'closed'), 'повторно закрити не можна');
+            check($M::canDelete($M::find($lk), $adminId, 'admin') && !$M::canDelete($M::find($lk), $op, 'support_operator'), 'закритий видаляє лише адмін');
+            $dr = $M::save(null, $d, $op);
+            check($M::canDelete($M::find($dr), $op, 'support_operator') && !$M::canDelete($M::find($dr), $stranger, 'requester'), 'чернетку видаляє автор, чужий — ні');
+            $db->prepare("UPDATE change_requests SET status = 'in_progress' WHERE id = ?")->execute([$dr]);
+            check(!$M::canDelete($M::find($dr), $adminId, 'admin'), 'виконуваний запит не видаляється');
+            $db->prepare("UPDATE change_requests SET status = 'draft' WHERE id = ?")->execute([$dr]);
+            $M::delete($dr);
+            check($M::find($dr) === null, 'видалення прибирає запит');
         });
     } finally {
         // прибирання: усе, що створили; порядок з урахуванням зовнішніх ключів

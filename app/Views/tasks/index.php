@@ -17,6 +17,9 @@
 $bulk = \App\Models\Task::archiveReady() && \App\Models\Task::canArchive(\App\Core\Auth::role())
     && (bool) array_filter($tasks ?? [], static fn($x) => !empty($x['is_closed']));
 $cols = 8 + ($bulk ? 1 : 0);
+[$sortKey, $sortDir] = \App\Models\Task::requestedSort();
+$sorted = $sortKey !== '';
+$sh = fn(string $k) => \App\Core\View::sortTh(\App\Models\Task::SORT_KEYS[$k], $k, '/tasks', $sortKey, $sortDir);
 ?>
 <?php if ($bulk): ?>
 <form method="post" action="/tasks/archive-bulk" id="bulk-archive-form" data-confirm="Відправити вибрані закриті задачі в архів?">
@@ -28,7 +31,7 @@ $cols = 8 + ($bulk ? 1 : 0);
 <?php endif; ?>
 <table class="table table-bordered table-sm table-compact-rows bg-white align-middle">
     <thead>
-        <tr><?php if ($bulk): ?><th style="width:2rem"><input type="checkbox" class="form-check-input" id="bulk-archive-all" title="Вибрати всі закриті"></th><?php endif; ?><th>#</th><th>Назва</th><th>Проєкт</th><th>Виконавець</th><th>Пріоритет</th><th>Статус</th><th>Термін</th><th>Створено</th></tr>
+        <tr><?php if ($bulk): ?><th style="width:2rem"><input type="checkbox" class="form-check-input" id="bulk-archive-all" title="Вибрати всі закриті"></th><?php endif; ?><th>#</th><?= $sh('title') ?><th>Проєкт</th><?= $sh('assignee') ?><?= $sh('priority') ?><?= $sh('status') ?><?= $sh('due') ?><?= $sh('created') ?></tr>
     </thead>
     <tbody>
     <?php if (empty($tasks)): ?>
@@ -38,8 +41,8 @@ $cols = 8 + ($bulk ? 1 : 0);
         $prevProject = null;
         foreach ($tasks as $t):
             $pid = (int) $t['project_id'];
-            $hue = ($pid * 47) % 360;
-            if ($prevProject !== $pid): $prevProject = $pid; ?>
+            $hue = \App\Core\View::projectHue($pid);
+            if (!$sorted && $prevProject !== $pid): $prevProject = $pid; ?>
         <tr style="--bs-table-bg: hsl(<?= $hue ?>, 45%, 86%);">
             <td colspan="<?= $cols ?>" class="fw-semibold"><a href="/projects/<?= $pid ?>" class="text-decoration-none text-body"><?= \App\Core\View::e($t['project_name']) ?></a></td>
         </tr>

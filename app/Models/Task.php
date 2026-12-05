@@ -17,6 +17,54 @@ class Task
         return $i === false ? 2 : (int) $i;
     }
 
+    /** Колонки, за якими користувач може сортувати списки відкритих задач (ключ у ?sort=). */
+    public const SORT_KEYS = ['title' => 'Назва', 'assignee' => 'Виконавець', 'priority' => 'Пріоритет', 'status' => 'Статус', 'due' => 'Термін', 'created' => 'Створено'];
+
+    /** @return array{0: string, 1: string} [ключ, 'asc'|'desc'] з ?sort=&dir=; ключ '' — сортування не задано. */
+    public static function requestedSort(): array
+    {
+        $sort = (string) ($_GET['sort'] ?? '');
+        if (!isset(self::SORT_KEYS[$sort])) {
+            return ['', 'asc'];
+        }
+        return [$sort, (($_GET['dir'] ?? '') === 'desc') ? 'desc' : 'asc'];
+    }
+
+    /**
+     * Сортування списку за колонкою; порожні значення (без виконавця, без терміну) завжди в кінці, за рівних — за номером.
+     * Пріоритет: asc — від найвищого (critical) до найнижчого; статус — за порядком статусів.
+     */
+    public static function sortBy(array $tasks, string $sort, string $dir): array
+    {
+        if (!isset(self::SORT_KEYS[$sort])) {
+            return $tasks;
+        }
+        $mul = $dir === 'desc' ? -1 : 1;
+        $value = static function (array $t) use ($sort) {
+            return match ($sort) {
+                'title' => mb_strtolower((string) ($t['title'] ?? '')),
+                'assignee' => ($t['assignee_name'] ?? '') === '' ? null : mb_strtolower((string) $t['assignee_name']),
+                'priority' => self::priorityRank($t['priority'] ?? null),
+                'status' => (int) ($t['status_order'] ?? 0),
+                'due' => empty($t['due_date']) ? null : (string) $t['due_date'],
+                'created' => (string) ($t['created_at'] ?? ''),
+            };
+        };
+        usort($tasks, static function (array $a, array $b) use ($value, $mul): int {
+            $va = $value($a);
+            $vb = $value($b);
+            if ($va === null || $vb === null) {
+                if ($va === $vb) {
+                    return (int) $a['id'] <=> (int) $b['id'];
+                }
+                return $va === null ? 1 : -1;   // порожні — завжди в кінці, незалежно від напрямку
+            }
+            $c = $va <=> $vb;
+            return $c !== 0 ? $c * $mul : (int) $a['id'] <=> (int) $b['id'];
+        });
+        return $tasks;
+    }
+
     /**
      * Порядок для списків «Мої відкриті задачі» та «Відкриті задачі»: спершу проєкти, де є задачі critical, далі high, normal, low
      * (за найвищим пріоритетом серед задач проєкту); у проєкті — за пріоритетом, терміном (без терміну в кінці), статусом, номером.
@@ -1149,21 +1197,56 @@ class Task
         return (int) $task['author_id'];
     }
 
-    /** Чи може користувач ставити/знімати «закритий» статус задачі (для задач від керівництва — лише перевіряючий або адмін). */
+    /**
+     * Хто має право ставити «закритий» статус і що це за правило; NULL — без обмежень (виконавця немає).
+     * Виконавець лише ставить «Вирішена», закриває інша особа:
+     *  1) задача від керівництва — перевіряючий (Керівник відділу виконавця, інакше автор) АБО відповідальний за проєкт, kind = managerial;
+     *  2) задача проєкту з відповідальним — відповідальний за проєкт, kind = project;
+     *  3) задача, створена й призначена комусь іншому, — її автор, kind = author.
+     * Поле ids — усі, хто має право закривати (для managerial їх може бути двоє); id — основний (перший).
+     * @return array{id: int, ids: int[], kind: string}|null
+     */
+    public static function closerInfo(array $task): ?array
+    {
+        if (empty($task['assignee_id'])) {
+            return null;
+        }
+        $reviewer = self::reviewerId($task);
+        $responsible = null;
+        if (!empty($task['project_id'])) {
+            $project = Project::find((int) $task['project_id']);
+            if ($project && !empty($project['responsible_user_id'])) {
+                $responsible = (int) $project['responsible_user_id'];
+            }
+        }
+        if ($reviewer !== null) {
+            $ids = array_values(array_unique(array_filter([$reviewer, $responsible])));
+            return ['id' => $reviewer, 'ids' => $ids, 'kind' => 'managerial'];
+        }
+        if ($responsible !== null) {
+            return ['id' => $responsible, 'ids' => [$responsible], 'kind' => 'project'];
+        }
+        if (!empty($task['author_id']) && (int) $task['author_id'] !== (int) $task['assignee_id']) {
+            return ['id' => (int) $task['author_id'], 'ids' => [(int) $task['author_id']], 'kind' => 'author'];
+        }
+        return null;
+    }
+
+    /** Чи може користувач ставити/знімати «закритий» статус задачі (лише той, хто закриває за правилами closerInfo, або адмін). */
     public static function canSetClosed(array $task, int $userId, ?string $role): bool
     {
         if ($role === 'admin') {
             return true;
         }
-        $reviewer = self::reviewerId($task);
-        return $reviewer === null || $reviewer === $userId;
+        $closer = self::closerInfo($task);
+        return $closer === null || in_array($userId, $closer['ids'], true);
     }
 
     /** Текст відмови, якщо зміна статусу порушує правила задач від керівництва; інакше NULL. */
     public static function managerialStatusProblem(int $taskId, int $newStatusId, int $userId, ?string $role): ?string
     {
         $db = Database::connection();
-        $stmt = $db->prepare('SELECT t.author_id, t.assignee_id, ts.is_closed AS old_closed FROM tasks t JOIN task_statuses ts ON ts.id = t.status_id WHERE t.id = :id');
+        $stmt = $db->prepare('SELECT t.author_id, t.assignee_id, t.project_id, ts.is_closed AS old_closed FROM tasks t JOIN task_statuses ts ON ts.id = t.status_id WHERE t.id = :id');
         $stmt->execute(['id' => $taskId]);
         $task = $stmt->fetch();
         if (!$task) {
@@ -1174,9 +1257,20 @@ class Task
             return null;
         }
         if (!self::canSetClosed($task, $userId, $role)) {
+            $kind = self::closerInfo($task)['kind'] ?? 'managerial';
+            if ($kind === 'project') {
+                return $newClosed
+                    ? 'Задачу проєкту закриває відповідальний за проєкт. Виконавець може поставити статус «Вирішена».'
+                    : 'Закриту задачу проєкту може повернути в роботу лише відповідальний за проєкт або адміністратор.';
+            }
+            if ($kind === 'author') {
+                return $newClosed
+                    ? 'Задачу закриває той, хто її створив. Виконавець може поставити статус «Вирішена».'
+                    : 'Закриту задачу може повернути в роботу лише той, хто її створив, або адміністратор.';
+            }
             return $newClosed
-                ? 'Задачу від керівництва закриває лише Керівник відділу виконавця (після перевірки). Виконавець може поставити статус «Вирішена».'
-                : 'Закриту задачу від керівництва може повернути в роботу лише той, хто її закрив (Керівник відділу, автор або адміністратор).';
+                ? 'Задачу від керівництва після перевірки закриває Керівник відділу виконавця або відповідальний за проєкт. Виконавець може поставити статус «Вирішена».'
+                : 'Закриту задачу від керівництва може повернути в роботу лише Керівник відділу виконавця, відповідальний за проєкт або адміністратор.';
         }
         return null;
     }

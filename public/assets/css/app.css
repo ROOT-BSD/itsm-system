@@ -286,7 +286,7 @@
 
 /* Пріоритет задачі в списках: critical — червоний, high — рожевий, normal — зелений, low — світло-блакитний */
 .badge.prio-critical { background-color: #dc3545; color: #fff; }
-.badge.prio-high { background-color: #f4a6c0; color: #5a1030; }
+.badge.prio-high { background-color: #ffd29a; color: #5c3200; }
 .badge.prio-normal { background-color: #8fd19e; color: #0f3d1b; }
 .badge.prio-low { background-color: #bfe3f7; color: #0b3a55; }
 
@@ -322,3 +322,85 @@ mark.search-hit { background: #ffe066; padding: 0 .1em; border-radius: 2px; colo
 mark.search-hit.search-hit-current { background: #ff9f1c; outline: 2px solid #ff9f1c; }
 .search-bar { position: fixed; right: 1rem; bottom: 1rem; z-index: 1080; display: flex; gap: .4rem; align-items: center;
     background: var(--bs-body-bg, #fff); border: 1px solid var(--bs-border-color, #ccc); border-radius: .5rem; padding: .4rem .6rem; font-size: .85rem; }
+
+/* ============================================================
+   Колір дашборду (міграція 071): --dash-accent задає користувач (#rrggbb)
+   ============================================================ */
+
+.dash-themed {
+    background: color-mix(in srgb, var(--dash-accent) 7%, #fff);
+    border-radius: .6rem;
+    padding: 1rem;
+}
+
+.dash-themed .card {
+    border-top: 4px solid var(--dash-accent);
+}
+
+.dash-themed .card h2 {
+    color: var(--dash-accent);
+}
+
+.dash-themed h5 {
+    border-left: 5px solid var(--dash-accent);
+    padding-left: .6rem;
+}
+
+.dash-themed table thead th {
+    background: color-mix(in srgb, var(--dash-accent) 18%, #fff);
+}
+
+.dash-themed a:not(.btn):not(.badge) {
+    color: color-mix(in srgb, var(--dash-accent) 80%, #000);
+}
+
+/* Вибір кольору в профілі */
+.dash-swatch {
+    cursor: pointer;
+    margin: 0;
+}
+
+.dash-swatch input {
+    position: absolute;
+    opacity: 0;
+}
+
+.dash-swatch-box {
+    display: inline-block;
+    min-width: 7.5rem;
+    padding: .35rem .6rem;
+    border-radius: .4rem;
+    border: 2px solid transparent;
+    color: #fff;
+    font-size: .85rem;
+    text-align: center;
+}
+
+.dash-swatch-default {
+    background: #f8f9fa;
+    border-color: #dee2e6;
+    color: #212529;
+}
+
+.dash-swatch input:checked + .dash-swatch-box {
+    outline: 3px solid #212529;
+    outline-offset: 2px;
+}
+
+.dash-swatch input:focus-visible + .dash-swatch-box {
+    outline: 3px solid #0d6efd;
+    outline-offset: 2px;
+}
+
+/* Іконка сортування в заголовках таблиць задач */
+th.sortable {
+    white-space: nowrap;
+}
+
+th.sortable a:hover {
+    text-decoration: underline !important;
+}
+
+.sort-icon {
+    font-size: .8em;
+}

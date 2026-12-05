@@ -17,6 +17,10 @@ $action = $isNew ? '/changes' : '/changes/' . (int) $c['id'];
         <?php foreach (\App\Models\ChangeRequest::RISKS as $k => $label): ?><option value="<?= $e($k) ?>" <?= $v('risk') === $k ? 'selected' : '' ?>><?= $e($label) ?></option><?php endforeach; ?></select>
         <div class="form-text">Високий ризик додає до погоджувачів Керівників підрозділу.</div></div>
     <div class="col-md-4"><label class="form-label">Пов’язаний тікет №</label><input type="text" name="ticket_id" class="form-control" inputmode="numeric" value="<?= $e($v('ticket_id')) ?>" placeholder="необов’язково"></div>
+    <div class="col-md-6"><label class="form-label">Проєкт</label><select name="project_id" class="form-select"><option value="">— без проєкту —</option>
+        <?php foreach ($projects ?? [] as $p): ?><option value="<?= (int) $p['id'] ?>" <?= (int) $v('project_id') === (int) $p['id'] ? 'selected' : '' ?>><?= $e($p['name']) ?></option><?php endforeach; ?></select></div>
+    <div class="col-md-6"><label class="form-label">Пов’язана задача №</label><input type="text" name="task_id" class="form-control" inputmode="numeric" value="<?= $e($v('task_id')) ?>" placeholder="необов’язково">
+        <div class="form-text">Якщо вказано задачу, проєкт підставляється з неї.</div></div>
     <div class="col-12"><label class="form-label">Що змінюємо *</label><textarea name="description" class="form-control" rows="4" required><?= $e($v('description')) ?></textarea></div>
     <div class="col-md-6"><label class="form-label">Навіщо (обґрунтування)</label><textarea name="reason" class="form-control" rows="3"><?= $e($v('reason')) ?></textarea></div>
     <div class="col-md-6"><label class="form-label">На що вплине (системи, користувачі, простій)</label><textarea name="impact" class="form-control" rows="3"><?= $e($v('impact')) ?></textarea></div>

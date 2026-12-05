@@ -20,14 +20,16 @@ class ChangeRequest
     public const RISKS = ['low' => 'Низький', 'medium' => 'Середній', 'high' => 'Високий'];
     public const STATUSES = [
         'draft' => 'Чернетка', 'pending' => 'На погодженні', 'approved' => 'Погоджено', 'rejected' => 'Відхилено',
-        'in_progress' => 'Виконується', 'implemented' => 'Виконано', 'rolled_back' => 'Відкочено', 'cancelled' => 'Скасовано',
+        'in_progress' => 'Виконується', 'implemented' => 'Виконано', 'rolled_back' => 'Відкочено', 'cancelled' => 'Скасовано', 'closed' => 'Закрито',
     ];
     public const BADGES = [
         'draft' => 'secondary', 'pending' => 'warning', 'approved' => 'success', 'rejected' => 'danger',
-        'in_progress' => 'primary', 'implemented' => 'success', 'rolled_back' => 'dark', 'cancelled' => 'secondary',
+        'in_progress' => 'primary', 'implemented' => 'success', 'rolled_back' => 'dark', 'cancelled' => 'secondary', 'closed' => 'dark',
     ];
     /** Статуси, у яких зміну ще можна скасувати. */
     public const CANCELLABLE = ['draft', 'pending', 'approved', 'rejected'];
+    /** Статуси, з яких зміну можна закрити (завершити розгляд). */
+    public const CLOSABLE = ['implemented', 'rolled_back', 'rejected'];
     /** Статуси, що займають вікно робіт (для виявлення накладень). */
     public const ACTIVE_WINDOW = ['pending', 'approved', 'in_progress'];
 
@@ -50,7 +52,9 @@ class ChangeRequest
     public static function find(int $id): ?array
     {
         $stmt = Database::connection()->prepare(
-            'SELECT c.*, u.full_name AS requester_name FROM change_requests c LEFT JOIN users u ON u.id = c.requester_id WHERE c.id = :id'
+            'SELECT c.*, u.full_name AS requester_name, p.name AS project_name, t.title AS task_title
+             FROM change_requests c LEFT JOIN users u ON u.id = c.requester_id
+             LEFT JOIN projects p ON p.id = c.project_id LEFT JOIN tasks t ON t.id = c.task_id WHERE c.id = :id'
         );
         $stmt->execute(['id' => $id]);
         return $stmt->fetch() ?: null;
@@ -118,6 +122,12 @@ class ChangeRequest
         } elseif (($f['scope'] ?? '') === 'active') {
             $where[] = "c.status IN ('pending','approved','in_progress')";
         }
+        foreach (['project' => 'project_id', 'task' => 'task_id'] as $key => $col) {
+            if ((int) ($f[$key] ?? 0) > 0) {
+                $where[] = "c.{$col} = :f{$key}";
+                $params['f' . $key] = (int) $f[$key];
+            }
+        }
         if (!empty($f['q'])) {
             $where[] = '(c.title LIKE :fq1 OR c.description LIKE :fq2 OR c.id = :fq3)';
             $like = '%' . addcslashes((string) $f['q'], '\\%_') . '%';
@@ -129,11 +139,12 @@ class ChangeRequest
         $cnt->execute($params);
         $total = (int) $cnt->fetchColumn();
         $stmt = $db->prepare(
-            "SELECT c.*, u.full_name AS requester_name,
+            "SELECT c.*, u.full_name AS requester_name, p.name AS project_name, t.title AS task_title,
                     (SELECT COUNT(*) FROM change_approvals a WHERE a.change_id = c.id AND a.decision = 'approved') AS approved_count,
                     (SELECT COUNT(*) FROM change_approvals a WHERE a.change_id = c.id) AS approvers_count
              FROM change_requests c LEFT JOIN users u ON u.id = c.requester_id
-             WHERE {$w} ORDER BY FIELD(c.status,'pending','approved','in_progress','draft','rejected','implemented','rolled_back','cancelled'), COALESCE(c.window_start, c.created_at) DESC, c.id DESC
+             LEFT JOIN projects p ON p.id = c.project_id LEFT JOIN tasks t ON t.id = c.task_id
+             WHERE {$w} ORDER BY FIELD(c.status,'pending','approved','in_progress','draft','rejected','implemented','rolled_back','cancelled','closed'), COALESCE(c.window_start, c.created_at) DESC, c.id DESC
              LIMIT " . (int) $perPage . ' OFFSET ' . (int) max(0, ($page - 1) * $perPage)
         );
         $stmt->execute($params);
@@ -221,6 +232,79 @@ class ChangeRequest
         return in_array($c['status'], self::CANCELLABLE, true) && self::canRun($c, $userId, $role);
     }
 
+    public static function canClose(array $c, int $userId, ?string $role): bool
+    {
+        return in_array($c['status'], self::CLOSABLE, true) && self::canRun($c, $userId, $role);
+    }
+
+    /** Видалення: адміністратор — будь-який запит, крім виконуваного; автор — власну чернетку, відхилений чи скасований. */
+    public static function canDelete(array $c, int $userId, ?string $role): bool
+    {
+        if ($c['status'] === 'in_progress') {
+            return false;
+        }
+        return $role === 'admin' || ((int) $c['requester_id'] === $userId && in_array($c['status'], ['draft', 'rejected', 'cancelled'], true));
+    }
+
+    /** Прив'язку до задачі/проєкту змінює автор, Керівник підрозділу й адміністратор — доки запит не видалено. */
+    public static function canLink(array $c, int $userId, ?string $role): bool
+    {
+        return self::canRun($c, $userId, $role);
+    }
+
+    /**
+     * Розбирає прив'язку: задача має пріоритет (проєкт береться з неї), інакше — обраний проєкт.
+     * Бачити задачу/проєкт користувач мусить сам. @return array{0: ?int, 1: ?int, 2: ?string} [project_id, task_id, помилка]
+     */
+    public static function resolveLinks(?string $taskInput, ?string $projectInput, int $userId, ?string $role): array
+    {
+        $isAdmin = $role === 'admin';
+        $taskId = (int) ltrim(trim((string) $taskInput), '#');
+        if ($taskId > 0) {
+            $task = Task::find($taskId);
+            if (!$task) {
+                return [null, null, 'Задачу №' . $taskId . ' не знайдено.'];
+            }
+            $project = Project::find((int) $task['project_id']);
+            if (!$project || !Project::isVisibleTo($project, $userId, $isAdmin)) {
+                return [null, null, 'Задача №' . $taskId . ' недоступна вам (обмежений доступ до проєкту).'];
+            }
+            return [(int) $task['project_id'], $taskId, null];
+        }
+        $projectId = (int) $projectInput;
+        if ($projectId > 0) {
+            $project = Project::find($projectId);
+            if (!$project) {
+                return [null, null, 'Проєкт не знайдено.'];
+            }
+            if (!Project::isVisibleTo($project, $userId, $isAdmin)) {
+                return [null, null, 'Проєкт недоступний вам.'];
+            }
+            return [$projectId, null, null];
+        }
+        return [null, null, null];
+    }
+
+    public static function setLinks(int $id, ?int $projectId, ?int $taskId): void
+    {
+        Database::connection()->prepare('UPDATE change_requests SET project_id = :p, task_id = :t WHERE id = :id')
+            ->execute(['p' => $projectId, 't' => $taskId, 'id' => $id]);
+    }
+
+    public static function delete(int $id): void
+    {
+        Database::connection()->prepare('DELETE FROM change_requests WHERE id = :id')->execute(['id' => $id]);
+    }
+
+    /** Запити, пов'язані із задачею (з урахуванням видимості користувача). */
+    public static function forTask(int $taskId, int $userId, ?string $role): array
+    {
+        if (!self::ready() || !Access::canUseChanges($role)) {
+            return [];
+        }
+        return self::search($userId, $role, ['task' => $taskId], 1, 20)['rows'];
+    }
+
     /** Рядок погодження користувача, якщо він має право ухвалити рішення зараз; інакше null. */
     public static function myPendingApproval(array $c, int $userId): ?array
     {
@@ -240,15 +324,16 @@ class ChangeRequest
         $db = Database::connection();
         $cols = ['title' => $d['title'], 'change_type' => $d['change_type'], 'risk' => $d['risk'], 'description' => $d['description'],
             'reason' => $d['reason'] ?: null, 'impact' => $d['impact'] ?: null, 'rollback_plan' => $d['rollback_plan'] ?: null,
-            'window_start' => $d['window_start'], 'window_end' => $d['window_end'], 'ticket_id' => $d['ticket_id']];
+            'window_start' => $d['window_start'], 'window_end' => $d['window_end'], 'ticket_id' => $d['ticket_id'],
+            'project_id' => $d['project_id'] ?? null, 'task_id' => $d['task_id'] ?? null];
         if ($id === null) {
-            $db->prepare('INSERT INTO change_requests (title, change_type, risk, description, reason, impact, rollback_plan, window_start, window_end, ticket_id, requester_id)
-                          VALUES (:title, :change_type, :risk, :description, :reason, :impact, :rollback_plan, :window_start, :window_end, :ticket_id, :req)')
+            $db->prepare('INSERT INTO change_requests (title, change_type, risk, description, reason, impact, rollback_plan, window_start, window_end, ticket_id, project_id, task_id, requester_id)
+                          VALUES (:title, :change_type, :risk, :description, :reason, :impact, :rollback_plan, :window_start, :window_end, :ticket_id, :project_id, :task_id, :req)')
                ->execute($cols + ['req' => $requesterId]);
             $id = (int) $db->lastInsertId();
         } else {
             $db->prepare('UPDATE change_requests SET title = :title, change_type = :change_type, risk = :risk, description = :description, reason = :reason,
-                          impact = :impact, rollback_plan = :rollback_plan, window_start = :window_start, window_end = :window_end, ticket_id = :ticket_id WHERE id = :id')
+                          impact = :impact, rollback_plan = :rollback_plan, window_start = :window_start, window_end = :window_end, ticket_id = :ticket_id, project_id = :project_id, task_id = :task_id WHERE id = :id')
                ->execute($cols + ['id' => $id]);
         }
         return $id;
@@ -325,6 +410,7 @@ class ChangeRequest
             'implemented' => [['in_progress'], 'finished_at'],
             'rolled_back' => [['in_progress'], 'finished_at'],
             'cancelled' => [self::CANCELLABLE, null],
+            'closed' => [self::CLOSABLE, 'closed_at'],
         ];
         if (!isset($map[$to])) {
             return false;

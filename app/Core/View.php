@@ -189,6 +189,44 @@ class View
         return $ts === false ? self::e($v) : date($seconds ? 'd.m.Y H:i:s' : 'd.m.Y H:i', $ts);
     }
 
+    /**
+     * Відтінок (hue) пастельного кольору групи проєкту в списках задач. Стійкий для проєкту; відтінки від синьо-фіолетового
+     * до рожевого (225–359°) замінено на синю гаму, решта кольорів — без змін.
+     */
+    public static function projectHue(int $projectId): int
+    {
+        $hue = ($projectId * 47) % 360;
+        // Увесь діапазон від синьо-фіолетового до пурпурно-рожевого (225–359°) → блакитно-синя гама 195–225°;
+        // червоні відтінки 0–9° зсунуто в помаранчево-червоні (10–24°), щоб пастель не нагадувала рожевий.
+        if ($hue >= 225) {
+            $hue = 195 + intdiv(($hue - 225) * 30, 135);
+        } elseif ($hue < 10) {
+            $hue += 15;
+        }
+        return $hue;
+    }
+
+    /**
+     * Заголовок колонки з іконкою сортування: ⇅ — не відсортовано, ▲ — за зростанням, ▼ — за спаданням.
+     * Клік: зростання → спадання → скидання. Інші параметри адреси (напр. mine=1) зберігаються.
+     */
+    public static function sortTh(string $label, string $key, string $path, string $curSort, string $curDir): string
+    {
+        $query = array_diff_key($_GET, ['sort' => 1, 'dir' => 1, 'page' => 1]);
+        if ($curSort !== $key) {
+            $query += ['sort' => $key, 'dir' => 'asc'];
+            $icon = '<span class="sort-icon text-muted">⇅</span>';
+        } elseif ($curDir === 'asc') {
+            $query += ['sort' => $key, 'dir' => 'desc'];
+            $icon = '<span class="sort-icon">▲</span>';
+        } else {
+            $icon = '<span class="sort-icon">▼</span>';   // наступний клік скидає сортування
+        }
+        $url = $path . ($query ? '?' . http_build_query($query) : '');
+        $title = $curSort === $key ? ($curDir === 'asc' ? 'Відсортовано за зростанням — натисніть для спадання' : 'Відсортовано за спаданням — натисніть, щоб скинути') : 'Сортувати за колонкою «' . $label . '»';
+        return '<th class="sortable"><a href="' . self::e($url) . '" class="text-decoration-none text-reset" title="' . self::e($title) . '">' . self::e($label) . ' ' . $icon . '</a></th>';
+    }
+
     /** Екранування виводу для захисту від XSS */
     public static function e(?string $value): string
     {

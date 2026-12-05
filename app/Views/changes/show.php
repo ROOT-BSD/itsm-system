@@ -25,6 +25,8 @@ $field = static fn(string $label, ?string $val) => $val !== null && trim($val) !
             <div class="col-sm-4">Ризик: <strong class="text-body"><?= $e(\App\Models\ChangeRequest::RISKS[$c['risk']]) ?></strong></div>
             <div class="col-sm-4">Автор: <strong class="text-body"><?= $e($c['requester_name'] ?? '—') ?></strong></div>
             <div class="col-12 mt-1">Вікно робіт: <strong class="text-body"><?= $c['window_start'] ? $e(\App\Core\TimeFormat::dateTime((string) $c['window_start'])) . ' – ' . $e(\App\Core\TimeFormat::dateTime((string) $c['window_end'])) : 'не вказано' ?></strong>
+                <?php if ($c['project_id']): ?> · проєкт <a href="/projects/<?= (int) $c['project_id'] ?>"><?= $e($c['project_name']) ?></a><?php endif; ?>
+                <?php if ($c['task_id']): ?> · задача <a href="/tasks/<?= (int) $c['task_id'] ?>">#<?= (int) $c['task_id'] ?> <?= $e($c['task_title']) ?></a><?php endif; ?>
                 <?php if ($c['ticket_id']): ?> · тікет <a href="/tickets/<?= (int) $c['ticket_id'] ?>">#<?= (int) $c['ticket_id'] ?></a><?php endif; ?></div>
         </div>
         <?= $field('Що змінюємо', $c['description']) ?>
@@ -32,7 +34,7 @@ $field = static fn(string $label, ?string $val) => $val !== null && trim($val) !
         <?= $field('Вплив', $c['impact']) ?>
         <?= $field('План відкату', $c['rollback_plan']) ?>
         <div class="small text-muted mt-3">Створено <?= $e(\App\Core\TimeFormat::dateTime((string) $c['created_at'])) ?>
-            <?php foreach (['submitted_at' => 'надіслано', 'decided_at' => 'рішення', 'started_at' => 'розпочато', 'finished_at' => 'завершено'] as $k => $l): ?>
+            <?php foreach (['submitted_at' => 'надіслано', 'decided_at' => 'рішення', 'started_at' => 'розпочато', 'finished_at' => 'завершено', 'closed_at' => 'закрито'] as $k => $l): ?>
                 <?= $c[$k] ? ' · ' . $l . ' ' . $e(\App\Core\TimeFormat::dateTime((string) $c[$k])) : '' ?><?php endforeach; ?></div>
     </div></div>
 
@@ -90,7 +92,20 @@ $field = static fn(string $label, ?string $val) => $val !== null && trim($val) !
     </div></div>
     <?php endif; ?>
 
-    <?php if ($canRun || $canCancel): ?>
+    <?php if ($canLink): ?>
+    <div class="card shadow-sm mb-3"><div class="card-body">
+        <h5 class="card-title">Прив’язка</h5>
+        <form method="post" action="/changes/<?= $id ?>/link"><?= \App\Core\Csrf::field() ?>
+            <select name="project_id" class="form-select form-select-sm mb-2"><option value="">— без проєкту —</option>
+                <?php foreach ($projects as $p): ?><option value="<?= (int) $p['id'] ?>" <?= (int) $c['project_id'] === (int) $p['id'] ? 'selected' : '' ?>><?= $e($p['name']) ?></option><?php endforeach; ?></select>
+            <input type="text" name="task_id" class="form-control form-control-sm mb-2" inputmode="numeric" placeholder="Задача №" value="<?= $e($c['task_id']) ?>">
+            <div class="form-text mb-2">Задача перекриває вибір проєкту. Порожні поля — прибрати прив’язку.</div>
+            <button class="btn btn-outline-primary btn-sm" type="submit">Зберегти прив’язку</button>
+        </form>
+    </div></div>
+    <?php endif; ?>
+
+    <?php if ($canRun || $canCancel || $canClose || $canDelete): ?>
     <div class="card shadow-sm"><div class="card-body">
         <h5 class="card-title">Виконання</h5>
         <?php foreach ([
@@ -105,7 +120,15 @@ $field = static fn(string $label, ?string $val) => $val !== null && trim($val) !
             <form method="post" action="/changes/<?= $id ?>/transition" class="d-inline"><?= \App\Core\Csrf::field() ?><input type="hidden" name="to" value="cancelled">
                 <button class="btn btn-sm btn-outline-danger" type="submit" data-confirm="Скасувати запит №<?= $id ?>?">Скасувати</button></form>
         <?php endif; ?>
-        <?php if (!in_array($st, ['approved', 'in_progress'], true) && !$canCancel): ?><p class="text-muted small mb-0">Дій немає.</p><?php endif; ?>
+        <?php if ($canClose): ?>
+            <form method="post" action="/changes/<?= $id ?>/transition" class="d-inline"><?= \App\Core\Csrf::field() ?><input type="hidden" name="to" value="closed">
+                <button class="btn btn-sm btn-dark" type="submit" data-confirm="Закрити запит №<?= $id ?>? Розгляд буде завершено.">Закрити</button></form>
+        <?php endif; ?>
+        <?php if ($canDelete): ?>
+            <form method="post" action="/changes/<?= $id ?>/delete" class="d-inline"><?= \App\Core\Csrf::field() ?>
+                <button class="btn btn-sm btn-danger" type="submit" data-confirm="Видалити запит №<?= $id ?> разом із погодженнями й коментарями? Це незворотно.">Видалити</button></form>
+        <?php endif; ?>
+        <?php if (!in_array($st, ['approved', 'in_progress'], true) && !$canCancel && !$canClose && !$canDelete): ?><p class="text-muted small mb-0">Дій немає.</p><?php endif; ?>
     </div></div>
     <?php endif; ?>
 </div>

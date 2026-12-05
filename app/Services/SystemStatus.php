@@ -55,6 +55,8 @@ class SystemStatus
             '054' => ['Правила за подіями, пріоритет тікета, центр сповіщень', $table('user_notifications')],
             '069' => ['Запити на зміни (Change)', $table('change_requests')],
             '070' => ['Кілька керівників відділів у користувача', $table('user_managers')],
+            '072' => ['Зміни: прив’язка до задачі/проєкту, закриття', fn() => self::columnExists('change_requests', 'task_id')],
+            '071' => ['Особистий колір дашборду', fn() => self::columnExists('users', 'dashboard_color')],
             '068' => ['Пошук усередині файлів бібліотеки', static fn() => \App\Core\FullText::ready('library_versions', 'ft_content')],
             '067' => ['Повнотекстові індекси пошуку (FULLTEXT)', static fn() => \App\Core\FullText::ready('tickets', 'ft_subject_description') && \App\Core\FullText::ready('comments', 'ft_body') && \App\Core\FullText::ready('projects', 'ft_name_description')],
             '066' => ['Нагадування Керівнику відділу про прострочені задачі підлеглих', static fn() => (int) \App\Core\Database::connection()->query("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'task_due_reminders' AND COLUMN_NAME = 'reminder_type' AND COLUMN_TYPE LIKE '%head_overdue%'")->fetchColumn() > 0],

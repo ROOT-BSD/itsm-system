@@ -105,8 +105,8 @@ class TaskRuleService
             return 'задача від керівництва: правило не може зробити виконавцем її автора — закриття лишається за перевіряючим';
         }
         $closed = Task::statusIsClosed((int) $task['status_id']);
-        if ($closed && ($wasManagerial || Task::isManagerial($after)) && Task::reviewerId($task) !== Task::reviewerId($after)) {
-            return 'закрита задача від керівництва: правило не може змінити перевіряючого';
+        if ($closed && (Task::closerInfo($task)['ids'] ?? null) !== (Task::closerInfo($after)['ids'] ?? null)) {
+            return 'закрита задача: правило не може змінити того, хто має право її закривати чи повертати в роботу';
         }
         return null;
     }

@@ -39,6 +39,35 @@ class ProfileController
         ]);
     }
 
+    /** Колір дашборду: готовий із палітри, власний (#rrggbb) або скидання до стандартного. */
+    public function saveDashboardColor(): void
+    {
+        Auth::requireLogin();
+        if (!\App\Models\DashboardTheme::ready()) {
+            header('Location: /profile?error=' . urlencode('Колір дашборду стане доступним після оновлення (sudo bash update.sh, міграція 071).'));
+            exit;
+        }
+        $choice = (string) ($_POST['color'] ?? '');
+        $color = null;
+        if ($choice === 'custom') {
+            $color = \App\Models\DashboardTheme::normalize((string) ($_POST['custom'] ?? ''));
+            if ($color === null) {
+                header('Location: /profile?error=' . urlencode('Вкажіть власний колір у форматі #rrggbb.'));
+                exit;
+            }
+        } elseif ($choice !== 'default') {
+            $color = \App\Models\DashboardTheme::normalize($choice);
+            if ($color === null || !isset(\App\Models\DashboardTheme::PRESETS[$color])) {
+                header('Location: /profile?error=' . urlencode('Невідомий колір.'));
+                exit;
+            }
+        }
+        \App\Models\DashboardTheme::save((int) Auth::id(), $color);
+        \App\Models\Audit::log('user', (int) Auth::id(), 'dashboard_color', (int) Auth::id(), ['color' => $color]);
+        header('Location: /profile?success=' . urlencode($color === null ? 'Колір дашборду скинуто до стандартного.' : 'Колір дашборду збережено.'));
+        exit;
+    }
+
     public function saveMenu(): void
     {
         Auth::requireLogin();

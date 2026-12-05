@@ -157,15 +157,19 @@
             <label class="form-label mb-0">Статус:</label>
             <select name="status_id" class="form-select w-auto">
                 <?php foreach ($statuses as $s):
-                    $lockedClosed = !empty($managerial) && empty($canSetClosed) && ((int)$s['is_closed'] !== (int)$task['is_closed']); ?>
+                    $lockedClosed = !empty($closerKind) && empty($canSetClosed) && ((int)$s['is_closed'] !== (int)$task['is_closed']); ?>
                     <option value="<?= (int)$s['id'] ?>" <?= ((int)$s['id'] === (int)$task['status_id']) ? 'selected' : '' ?><?= $lockedClosed ? ' disabled' : '' ?>><?= \App\Core\View::e($s['name']) ?></option>
                 <?php endforeach; ?>
             </select>
             <button class="btn btn-sm btn-outline-primary" type="submit">Оновити</button>
         </form>
+        <?php if (!empty($closerKind) && $closerKind !== 'managerial'): ?>
+            <p class="small text-muted mb-2"><?= $closerKind === 'project' ? 'Задача проєкту: виконавець ставить «Вирішена», а <strong>«Закрита»</strong> ставить відповідальний за проєкт' : 'Виконавець ставить «Вирішена», а <strong>«Закрита»</strong> ставить той, хто створив задачу' ?>
+                <?= $closerName ? '— <strong>' . \App\Core\View::e($closerName) . '</strong>' : '' ?>.</p>
+        <?php endif; ?>
         <?php if (!empty($managerial)): ?>
             <p class="small text-muted mb-2">Задача від керівництва: виконавець ставить «Вирішена», а <strong>«Закрита»</strong> після перевірки ставить
-                <?= $reviewerName ? '<strong>' . \App\Core\View::e($reviewerName) . '</strong>' : 'керівник' ?>.
+                <?= !empty($closerName) ? '<strong>' . \App\Core\View::e($closerName) . '</strong>' : ($reviewerName ? '<strong>' . \App\Core\View::e($reviewerName) . '</strong>' : 'керівник') ?> (Керівник відділу виконавця або відповідальний за проєкт).
                 <?php if (!empty($task['is_archived'])): ?><span class="badge bg-secondary">в архіві</span><?php endif; ?></p>
             <?php if (!empty($canArchive) && !empty($task['is_closed']) && empty($task['is_archived'])): ?>
                 <form method="post" action="/tasks/<?= (int)$task['id'] ?>/archive" class="mb-2" data-confirm="Відправити закриту задачу в архів? Вона зникне зі списків і буде в розділі «Архів».">
@@ -294,6 +298,16 @@ $stPct = $stTotal > 0 ? (int) round($stDone / $stTotal * 100) : 0;
 
 <?php if ($clTotal === 0): ?></div></details><?php endif; ?>
 
+<?php $linkedChanges = \App\Models\ChangeRequest::forTask((int) $task['id'], (int) \App\Core\Auth::id(), \App\Core\Auth::role()); ?>
+<?php if ($linkedChanges): ?>
+<div class="card mb-3" id="task-changes"><div class="card-header">Запити на зміни (<?= count($linkedChanges) ?>)</div>
+    <ul class="list-group list-group-flush">
+    <?php foreach ($linkedChanges as $ch): ?>
+        <li class="list-group-item d-flex justify-content-between align-items-center"><a href="/changes/<?= (int) $ch['id'] ?>">#<?= (int) $ch['id'] ?> <?= \App\Core\View::e($ch['title']) ?></a>
+            <span class="badge text-bg-<?= \App\Core\View::e(\App\Models\ChangeRequest::BADGES[$ch['status']]) ?>"><?= \App\Core\View::e(\App\Models\ChangeRequest::STATUSES[$ch['status']]) ?></span></li>
+    <?php endforeach; ?>
+    </ul></div>
+<?php endif; ?>
 <?php $hideSubtasks = $stTotal === 0 && !empty($parentTask); // сама підзадача без власних підзадач: блок не потрібен ?>
 <?php if (!$hideSubtasks): ?>
 <?php if ($stTotal === 0): ?><details class="mb-3" id="subtasks-add"><summary class="text-muted small">⧉ Додати підзадачу</summary><div class="mt-2"><?php endif; ?>

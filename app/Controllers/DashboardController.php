@@ -73,7 +73,8 @@ class DashboardController
             \App\Models\Task::allOpenVisibleTo((int) $uid, $isAdmin),
             static fn(array $t): bool => empty($t['is_closed'])
         ));
-        $visibleOpen = array_slice(\App\Models\Task::sortForDisplay($visibleOpen), 0, 300);
+        [$sortKey, $sortDir] = \App\Models\Task::requestedSort();   // сортування за колонкою замінює групування за проєктом
+        $visibleOpen = array_slice($sortKey === '' ? \App\Models\Task::sortForDisplay($visibleOpen) : \App\Models\Task::sortBy($visibleOpen, $sortKey, $sortDir), 0, 300);
 
         View::render('dashboard', [
             'myOpenTasks' => $visibleOpen,

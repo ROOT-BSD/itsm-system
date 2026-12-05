@@ -48,6 +48,34 @@
     </div>
 </div>
 
+<div class="card mt-4 form-card-md" id="dashboard-color">
+    <div class="card-header">🎨 Колір дашборду</div>
+    <div class="card-body">
+        <?php $dc = \App\Models\DashboardTheme::forUser((int) $user['id']); $isPreset = $dc !== null && isset(\App\Models\DashboardTheme::PRESETS[$dc]); ?>
+        <?php if (!\App\Models\DashboardTheme::ready()): ?>
+            <p class="text-muted small mb-0">Стане доступним після оновлення (<code>sudo bash update.sh</code>).</p>
+        <?php else: ?>
+        <p class="text-muted small mb-2">Акцентний колір вашого дашборду: фон, картки, заголовки й шапка таблиці. Бачите його лише ви.</p>
+        <form method="post" action="/profile/dashboard-color">
+            <?= \App\Core\Csrf::field() ?>
+            <div class="d-flex flex-wrap gap-2 mb-3">
+                <label class="dash-swatch" title="Стандартний"><input type="radio" name="color" value="default" <?= $dc === null ? 'checked' : '' ?>><span class="dash-swatch-box dash-swatch-default">Стандарт</span></label>
+                <?php foreach (\App\Models\DashboardTheme::PRESETS as $hex => $label): ?>
+                    <label class="dash-swatch" title="<?= \App\Core\View::e($label) ?>"><input type="radio" name="color" value="<?= \App\Core\View::e($hex) ?>" <?= $dc === $hex ? 'checked' : '' ?>><span class="dash-swatch-box" style="background:<?= \App\Core\View::e($hex) ?>"><?= \App\Core\View::e($label) ?></span></label>
+                <?php endforeach; ?>
+            </div>
+            <div class="d-flex align-items-center gap-2 mb-3">
+                <label class="form-check-label d-flex align-items-center gap-2">
+                    <input type="radio" name="color" value="custom" class="form-check-input mt-0" <?= $dc !== null && !$isPreset ? 'checked' : '' ?>> Свій колір:
+                </label>
+                <input type="color" name="custom" class="form-control form-control-color" value="<?= \App\Core\View::e($dc ?? '#0d6efd') ?>">
+            </div>
+            <button class="btn btn-sm btn-primary" type="submit">Зберегти</button>
+        </form>
+        <?php endif; ?>
+    </div>
+</div>
+
 <div class="card mt-4 form-card-md">
     <div class="card-header">🧭 Меню</div>
     <div class="card-body">

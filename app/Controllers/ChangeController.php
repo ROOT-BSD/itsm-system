@@ -49,6 +49,15 @@ class ChangeController
         return $c;
     }
 
+    private function projects(): array
+    {
+        try {
+            return \App\Models\Project::allVisibleTo($this->uid(), Auth::role() === 'admin');
+        } catch (\Throwable) {
+            return [];
+        }
+    }
+
     private function back(int $id, string $key, string $msg): never
     {
         header('Location: /changes/' . $id . '?' . $key . '=' . rawurlencode($msg));
@@ -61,7 +70,8 @@ class ChangeController
     {
         $ready = ChangeRequest::ready();
         $page = max(1, (int) ($_GET['page'] ?? 1));
-        $f = ['status' => (string) ($_GET['status'] ?? ''), 'scope' => (string) ($_GET['scope'] ?? ''), 'q' => trim((string) ($_GET['q'] ?? ''))];
+        $f = ['status' => (string) ($_GET['status'] ?? ''), 'scope' => (string) ($_GET['scope'] ?? ''), 'q' => trim((string) ($_GET['q'] ?? '')),
+            'project' => (int) ($_GET['project'] ?? 0) ?: '', 'task' => (int) ($_GET['task'] ?? 0) ?: ''];
         $res = $ready ? ChangeRequest::search($this->uid(), Auth::role(), $f, $page) : ['rows' => [], 'total' => 0];
         View::render('changes/index', [
             'ready' => $ready, 'rows' => $res['rows'], 'total' => $res['total'], 'page' => $page, 'perPage' => 25, 'f' => $f,
@@ -79,7 +89,9 @@ class ChangeController
             'c' => $c, 'approvals' => ChangeRequest::approvals((int) $c['id']), 'comments' => ChangeRequest::comments((int) $c['id']),
             'overlaps' => ChangeRequest::overlapping($c),
             'canEdit' => ChangeRequest::canEdit($c, $uid, $role), 'canRun' => ChangeRequest::canRun($c, $uid, $role),
-            'canCancel' => ChangeRequest::canCancel($c, $uid, $role), 'myApproval' => ChangeRequest::myPendingApproval($c, $uid),
+            'canCancel' => ChangeRequest::canCancel($c, $uid, $role), 'canClose' => ChangeRequest::canClose($c, $uid, $role),
+            'canDelete' => ChangeRequest::canDelete($c, $uid, $role), 'canLink' => ChangeRequest::canLink($c, $uid, $role),
+            'projects' => $this->projects(), 'myApproval' => ChangeRequest::myPendingApproval($c, $uid),
             'eligible' => ChangeRequest::eligibleApprovers(),
             'defaults' => ChangeRequest::defaultApprovers((int) $c['requester_id'], (string) $c['risk']),
             'error' => $_GET['error'] ?? null, 'success' => $_GET['success'] ?? null,
@@ -90,7 +102,7 @@ class ChangeController
 
     public function create(): void
     {
-        View::render('changes/form', ['c' => ['change_type' => 'normal', 'risk' => 'medium', 'ticket_id' => (int) ($_GET['ticket'] ?? 0) ?: null], 'isNew' => true, 'error' => $_GET['error'] ?? null]);
+        View::render('changes/form', ['c' => ['change_type' => 'normal', 'risk' => 'medium', 'ticket_id' => (int) ($_GET['ticket'] ?? 0) ?: null], 'isNew' => true, 'projects' => $this->projects(), 'error' => $_GET['error'] ?? null]);
     }
 
     public function edit(array $params): void
@@ -99,7 +111,7 @@ class ChangeController
         if (!ChangeRequest::canEdit($c, $this->uid(), Auth::role())) {
             $this->back((int) $c['id'], 'error', 'Змінювати можна лише чернетку чи відхилений запит, і лише автору.');
         }
-        View::render('changes/form', ['c' => $c, 'isNew' => false, 'error' => $_GET['error'] ?? null]);
+        View::render('changes/form', ['c' => $c, 'isNew' => false, 'projects' => $this->projects(), 'error' => $_GET['error'] ?? null]);
     }
 
     /** Розбір полів форми; повертає [дані, помилка]. */
@@ -127,6 +139,10 @@ class ChangeController
             }
             $d['ticket_id'] = $ticket;
         }
+        [$d['project_id'], $d['task_id'], $linkErr] = ChangeRequest::resolveLinks((string) ($_POST['task_id'] ?? ''), (string) ($_POST['project_id'] ?? ''), $this->uid(), Auth::role());
+        if ($linkErr !== null) {
+            return [$d, $linkErr];
+        }
         if ($d['title'] === '' || $d['description'] === '') {
             return [$d, 'Вкажіть назву й опис зміни.'];
         }
@@ -140,7 +156,7 @@ class ChangeController
         }
         [$d, $err] = $this->parse();
         if ($err !== null) {
-            View::render('changes/form', ['c' => $d, 'isNew' => true, 'error' => $err]);
+            View::render('changes/form', ['c' => $d, 'isNew' => true, 'projects' => $this->projects(), 'error' => $err]);
             return;
         }
         $id = ChangeRequest::save(null, $d, $this->uid());
@@ -157,7 +173,7 @@ class ChangeController
         }
         [$d, $err] = $this->parse();
         if ($err !== null) {
-            View::render('changes/form', ['c' => $d + ['id' => $c['id']], 'isNew' => false, 'error' => $err]);
+            View::render('changes/form', ['c' => $d + ['id' => $c['id']], 'isNew' => false, 'projects' => $this->projects(), 'error' => $err]);
             return;
         }
         ChangeRequest::save((int) $c['id'], $d, $this->uid());
@@ -222,11 +238,15 @@ class ChangeController
     {
         $c = $this->load((int) $params['id']);
         $to = (string) ($_POST['to'] ?? '');
-        $labels = ['in_progress' => 'розпочато виконання', 'implemented' => 'виконано', 'rolled_back' => 'відкочено', 'cancelled' => 'скасовано'];
+        $labels = ['in_progress' => 'розпочато виконання', 'implemented' => 'виконано', 'rolled_back' => 'відкочено', 'cancelled' => 'скасовано', 'closed' => 'закрито'];
         if (!isset($labels[$to])) {
             $this->back((int) $c['id'], 'error', 'Невідома дія.');
         }
-        $allowed = $to === 'cancelled' ? ChangeRequest::canCancel($c, $this->uid(), Auth::role()) : ChangeRequest::canRun($c, $this->uid(), Auth::role());
+        $allowed = match ($to) {
+            'cancelled' => ChangeRequest::canCancel($c, $this->uid(), Auth::role()),
+            'closed' => ChangeRequest::canClose($c, $this->uid(), Auth::role()),
+            default => ChangeRequest::canRun($c, $this->uid(), Auth::role()),
+        };
         if (!$allowed || !ChangeRequest::transition((int) $c['id'], $to)) {
             $this->back((int) $c['id'], 'error', 'Ця дія недоступна у поточному статусі чи для вашої ролі.');
         }
@@ -238,6 +258,34 @@ class ChangeController
             }
         }
         $this->back((int) $c['id'], 'success', 'Статус: ' . ChangeRequest::STATUSES[$to] . '.');
+    }
+
+    /** Змінює прив'язку до задачі/проєкту (окремо від редагування тексту — доступно й після погодження). */
+    public function link(array $params): void
+    {
+        $c = $this->load((int) $params['id']);
+        if (!ChangeRequest::canLink($c, $this->uid(), Auth::role())) {
+            $this->back((int) $c['id'], 'error', 'Змінювати прив’язку може автор запиту, Керівник підрозділу чи адміністратор.');
+        }
+        [$projectId, $taskId, $err] = ChangeRequest::resolveLinks((string) ($_POST['task_id'] ?? ''), (string) ($_POST['project_id'] ?? ''), $this->uid(), Auth::role());
+        if ($err !== null) {
+            $this->back((int) $c['id'], 'error', $err);
+        }
+        ChangeRequest::setLinks((int) $c['id'], $projectId, $taskId);
+        Audit::log('change', (int) $c['id'], 'linked', $this->uid(), ['project_id' => (string) $projectId, 'task_id' => (string) $taskId]);
+        $this->back((int) $c['id'], 'success', $projectId || $taskId ? 'Прив’язку збережено.' : 'Прив’язку прибрано.');
+    }
+
+    public function delete(array $params): void
+    {
+        $c = $this->load((int) $params['id']);
+        if (!ChangeRequest::canDelete($c, $this->uid(), Auth::role())) {
+            $this->back((int) $c['id'], 'error', 'Видалити можна запит поза виконанням: автор — власну чернетку, відхилений чи скасований; адміністратор — будь-який.');
+        }
+        Audit::log('change', (int) $c['id'], 'deleted', $this->uid(), ['title' => (string) $c['title'], 'status' => (string) $c['status']]);
+        ChangeRequest::delete((int) $c['id']);
+        header('Location: /changes?success=' . rawurlencode('Запит №' . (int) $c['id'] . ' видалено.'));
+        exit;
     }
 
     public function comment(array $params): void

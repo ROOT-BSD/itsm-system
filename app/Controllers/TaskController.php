@@ -26,7 +26,10 @@ class TaskController
         }
         View::render('tasks/index', [
             'mine' => $mine,
-            'tasks' => $tasks = Task::sortForDisplay($all),
+            'tasks' => $tasks = (function () use ($all) {
+                [$sort, $dir] = Task::requestedSort();
+                return $sort === '' ? Task::sortForDisplay($all) : Task::sortBy($all, $sort, $dir);
+            })(),
             'taskLabels' => \App\Models\TaskLabel::forTasks(array_map(fn($t) => (int) $t['id'], $tasks)),
         ]);
     }
@@ -144,7 +147,15 @@ class TaskController
             $rs->execute(['id' => $reviewerId]);
             $reviewerName = $rs->fetchColumn() ?: null;
         }
+        $closer = Task::closerInfo($task);
+        $closerName = null;
+        if ($closer !== null) {
+            $cs = \App\Core\Database::connection()->query('SELECT full_name FROM users WHERE id IN (' . implode(',', array_map('intval', $closer['ids'])) . ')');
+            $closerName = implode(' або ', $cs->fetchAll(\PDO::FETCH_COLUMN)) ?: null;
+        }
         View::render('tasks/show', [
+            'closerKind' => $closer['kind'] ?? null,
+            'closerName' => $closerName,
             'canEditTask' => Task::canEdit($task, (int) Auth::id(), Auth::role()),
             'managerial' => $reviewerId !== null,
             'reviewerName' => $reviewerName,

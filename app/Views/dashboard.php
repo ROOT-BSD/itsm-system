@@ -1,4 +1,9 @@
-<h3 class="mb-4">Дашборд</h3>
+<?php $__dc = \App\Models\DashboardTheme::forUser((int) \App\Core\Auth::id()); ?>
+<div class="<?= $__dc ? 'dash-themed' : '' ?>"<?= $__dc ? ' style="--dash-accent:' . \App\Core\View::e($__dc) . '"' : '' ?>>
+<div class="d-flex align-items-baseline justify-content-between mb-4">
+    <h3 class="mb-0">Дашборд</h3>
+    <a href="/profile#dashboard-color" class="small text-decoration-none">🎨 Колір дашборду</a>
+</div>
 
 <div class="row mb-4">
     <div class="col-md-3">
@@ -23,7 +28,8 @@
 
 <h5>Відкриті задачі <span class="text-muted small fw-normal">— мої та мого відділу</span></h5>
 <table class="table table-bordered table-sm table-compact-rows bg-white">
-    <thead><tr><th>#</th><th>Назва</th><th>Проєкт</th><th>Виконавець</th><th>Пріоритет</th><th>Статус</th><th>Термін</th><th>Створено</th></tr></thead>
+    <?php [$sortKey, $sortDir] = \App\Models\Task::requestedSort(); $sorted = $sortKey !== ''; $sh = fn(string $k) => \App\Core\View::sortTh(\App\Models\Task::SORT_KEYS[$k], $k, '/', $sortKey, $sortDir); ?>
+    <thead><tr><th>#</th><?= $sh('title') ?><th>Проєкт</th><?= $sh('assignee') ?><?= $sh('priority') ?><?= $sh('status') ?><?= $sh('due') ?><?= $sh('created') ?></tr></thead>
     <tbody>
     <?php if (empty($myOpenTasks)): ?>
         <tr><td colspan="8" class="text-center text-muted">Відкритих задач немає</td></tr>
@@ -32,9 +38,9 @@
         $prevProject = null;
         foreach ($myOpenTasks as $t):
             $pid = (int) $t['project_id'];
-            $hue = ($pid * 47) % 360;
+            $hue = \App\Core\View::projectHue($pid);
             $rowBg = '--bs-table-bg: hsl(' . $hue . ', 55%, 94%);';
-            if ($prevProject !== $pid): $prevProject = $pid; ?>
+            if (!$sorted && $prevProject !== $pid): $prevProject = $pid; ?>
         <tr style="--bs-table-bg: hsl(<?= $hue ?>, 45%, 86%);">
             <td colspan="8" class="fw-semibold"><a href="/projects/<?= $pid ?>" class="text-decoration-none text-body"><?= \App\Core\View::e($t['project_name']) ?></a></td>
         </tr>
@@ -60,3 +66,4 @@
     <?php endforeach; endif; ?>
     </tbody>
 </table>
+</div>

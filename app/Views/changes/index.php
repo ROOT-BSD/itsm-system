@@ -21,16 +21,21 @@ $pages = (int) ceil($total / max(1, $perPage));
         <?php foreach (\App\Models\ChangeRequest::STATUSES as $k => $label): ?><option value="<?= $e($k) ?>" <?= $f['status'] === $k ? 'selected' : '' ?>><?= $e($label) ?></option><?php endforeach; ?></select></div>
     <div class="col-md-3"><select name="scope" class="form-select">
         <?php foreach (['' => 'Усі, що я бачу', 'mine' => 'Мої запити', 'approve' => 'Чекають мого рішення', 'active' => 'Активні (погодження, вікно, виконання)'] as $k => $label): ?><option value="<?= $e($k) ?>" <?= $f['scope'] === $k ? 'selected' : '' ?>><?= $e($label) ?></option><?php endforeach; ?></select></div>
+    <?php if ($f['project'] !== '' || $f['task'] !== ''): ?><input type="hidden" name="project" value="<?= $e($f['project']) ?>"><input type="hidden" name="task" value="<?= $e($f['task']) ?>">
+        <div class="col-auto small text-muted">Фільтр за <?= $f['task'] !== '' ? 'задачею №' . (int) $f['task'] : 'проєктом №' . (int) $f['project'] ?></div><?php endif; ?>
     <div class="col-auto"><button class="btn btn-outline-primary" type="submit">Показати</button> <a href="/changes" class="btn btn-link">Скинути</a></div>
 </form>
 <table class="table table-bordered bg-white align-middle table-sm">
-    <thead><tr><th>№</th><th>Назва</th><th>Тип / ризик</th><th>Вікно робіт</th><th>Автор</th><th>Статус</th></tr></thead>
+    <thead><tr><th>№</th><th>Назва</th><th>Прив’язка</th><th>Тип / ризик</th><th>Вікно робіт</th><th>Автор</th><th>Статус</th></tr></thead>
     <tbody>
-    <?php if (!$rows): ?><tr><td colspan="6" class="text-center text-muted py-4">Запитів немає</td></tr><?php endif; ?>
+    <?php if (!$rows): ?><tr><td colspan="7" class="text-center text-muted py-4">Запитів немає</td></tr><?php endif; ?>
     <?php foreach ($rows as $r): ?>
         <tr>
             <td class="text-nowrap"><a href="/changes/<?= (int) $r['id'] ?>">#<?= (int) $r['id'] ?></a></td>
             <td><a href="/changes/<?= (int) $r['id'] ?>" class="fw-semibold"><?= $e($r['title']) ?></a></td>
+            <td class="small"><?php if ($r['project_id']): ?><a href="<?= $e($q(['project' => (int) $r['project_id'], 'task' => '', 'page' => null])) ?>">📁 <?= $e($r['project_name']) ?></a><?php endif; ?>
+                <?php if ($r['task_id']): ?><div><a href="/tasks/<?= (int) $r['task_id'] ?>">✔ #<?= (int) $r['task_id'] ?> <?= $e(mb_strimwidth((string) $r['task_title'], 0, 40, '…')) ?></a></div><?php endif; ?>
+                <?php if (!$r['project_id'] && !$r['task_id']): ?><span class="text-muted">—</span><?php endif; ?></td>
             <td class="small text-nowrap"><?= $e(\App\Models\ChangeRequest::TYPES[$r['change_type']]) ?><br>
                 <span class="badge text-bg-<?= ['low' => 'success', 'medium' => 'warning', 'high' => 'danger'][$r['risk']] ?>"><?= $e(\App\Models\ChangeRequest::RISKS[$r['risk']]) ?></span></td>
             <td class="small text-nowrap"><?= $r['window_start'] ? $e(\App\Core\TimeFormat::dateTime((string) $r['window_start'])) . '<br>' . $e(\App\Core\TimeFormat::dateTime((string) $r['window_end'])) : '<span class="text-muted">—</span>' ?></td>
